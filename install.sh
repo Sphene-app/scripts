@@ -129,6 +129,19 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 fi
 
 PORT="${SPHENE_PORT:-8743}"
+DETECTED_HOST="${SPHENE_HOSTNAME:-$(hostname 2>/dev/null || echo 'Sphene-Core')}"
+DETECTED_LAN_IP="${SPHENE_LAN_IP:-}"
+if [ -z "$DETECTED_LAN_IP" ]; then
+  if command -v ip >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+  fi
+  if [ -z "$DETECTED_LAN_IP" ] && command -v hostname >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -n 1 || true)
+  fi
+  if [ -z "$DETECTED_LAN_IP" ] && command -v ipconfig >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)
+  fi
+fi
 
 # 3. Determine Workspace & Vault Directory
 if [ -d "/DATA/AppData" ] && [ -w "/DATA/AppData" ]; then
@@ -267,6 +280,8 @@ else
     DOWNLOADED_NAME="$TARGET_BIN"
   elif [ "$OS" = "linux" ] && [ "$ARCH" = "amd64" ] && curl -fsSL "https://sphene.app/bin/sphene" -o "$TMP_DIR/sphene" 2>/dev/null && [ -s "$TMP_DIR/sphene" ]; then
     DOWNLOADED_NAME="sphene"
+  elif curl -fsSL "https://sphene.app/releases/v2.2.26/${TARGET_BIN}" -o "$TMP_DIR/sphene" 2>/dev/null && [ -s "$TMP_DIR/sphene" ]; then
+    DOWNLOADED_NAME="$TARGET_BIN"
   elif curl -fsSL "https://sphene.app/releases/v2.2.0/${TARGET_BIN}" -o "$TMP_DIR/sphene" 2>/dev/null && [ -s "$TMP_DIR/sphene" ]; then
     DOWNLOADED_NAME="$TARGET_BIN"
   fi
@@ -682,7 +697,7 @@ name: obsidian
 description: >-
   Read, search, create, and edit notes in Sphene Knowledge Hub (the sovereign knowledge substrate).
   Use native Sphene MCP tools for all note-taking, markdown notes, second brain retrieval, intra-document search, and updates.
-version: 2.2.0
+version: 2.2.26
 author: Sphene Sovereign Substrate
 platforms: [linux, macos, windows]
 metadata:
@@ -842,6 +857,19 @@ fi
 
 # 8. Deployment Execution: Docker Container vs Native Daemon
 PORT="${SPHENE_PORT:-8743}"
+DETECTED_HOST="${SPHENE_HOSTNAME:-$(hostname 2>/dev/null || echo 'Sphene-Core')}"
+DETECTED_LAN_IP="${SPHENE_LAN_IP:-}"
+if [ -z "$DETECTED_LAN_IP" ]; then
+  if command -v ip >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+  fi
+  if [ -z "$DETECTED_LAN_IP" ] && command -v hostname >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -n 1 || true)
+  fi
+  if [ -z "$DETECTED_LAN_IP" ] && command -v ipconfig >/dev/null 2>&1; then
+    DETECTED_LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)
+  fi
+fi
 
 # Stop any lingering native daemon on port 8743 so it doesn't conflict
 if pgrep -f "sphene.*daemon" >/dev/null 2>&1; then
@@ -882,13 +910,26 @@ if [ $HAS_DOCKER -eq 1 ]; then
     docker load < "${SCRIPT_DIR}/sphene-image.tar.gz" || true
   fi
 
-  # Verify that sphene:2.2.0 exists in docker images before running compose
-  if docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:2.2.0$"; then
+  # Verify that Sphene image exists in docker images before running compose
+  DOCKER_IMG_TAG="sphene:latest"
+  if docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:2.2.38$"; then
+    DOCKER_IMG_TAG="sphene:2.2.38"
+  elif docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:latest$"; then
+    DOCKER_IMG_TAG="sphene:latest"
+  elif docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:2.2.26$"; then
+    DOCKER_IMG_TAG="sphene:2.2.26"
+  elif docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:2.2.25$"; then
+    DOCKER_IMG_TAG="sphene:2.2.25"
+  elif docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^sphene:2.2.0$"; then
+    DOCKER_IMG_TAG="sphene:2.2.0"
+  fi
+
+  if docker images --format '{{.Repository}}:{{.Tag}}' | grep -E -q "^sphene:"; then
     # Write production docker-compose.yml with pull_policy: never so Docker NEVER attempts Docker Hub pull
     cat << EOF_COMPOSE > "$INSTALL_DIR/docker-compose.yml"
 services:
   sphene:
-    image: sphene:2.2.0
+    image: ${DOCKER_IMG_TAG}
     pull_policy: never
     container_name: sphene
     restart: unless-stopped
@@ -900,6 +941,8 @@ services:
       - SPHENE_VAULT_DIR=/vault
       - SPHENE_PORT=8743
       - SPHENE_HOST=0.0.0.0
+      - SPHENE_HOSTNAME=${DETECTED_HOST}
+      - SPHENE_PUBLIC_URL=${SPHENE_PUBLIC_URL:-}
 EOF_COMPOSE
 
     # Stop and remove any existing sphene container to guarantee fresh container creation
@@ -941,7 +984,7 @@ if [ $HAS_DOCKER -eq 0 ]; then
   # Fallback: Native binary daemon
   echo -e "\n${BOLD}Deploying Sphene as background daemon...${NC}"
   if [ -n "$SPHENE_HOST_BIN" ] && [ -f "$SPHENE_HOST_BIN" ]; then
-    SPHENE_VAULT_DIR="$VAULT_DIR" SPHENE_PORT="$PORT" nohup "$SPHENE_HOST_BIN" daemon >/tmp/sphene-daemon.log 2>&1 &
+    SPHENE_VAULT_DIR="$VAULT_DIR" SPHENE_PORT="$PORT" SPHENE_HOST="0.0.0.0" SPHENE_HOSTNAME="$DETECTED_HOST" SPHENE_PUBLIC_URL="${SPHENE_PUBLIC_URL:-}" nohup "$SPHENE_HOST_BIN" daemon >/tmp/sphene-daemon.log 2>&1 &
     sleep 1
     echo -e "${GREEN}✓ Sphene background daemon active on http://localhost:${PORT}${NC}"
     if [ $IS_UPDATE -eq 0 ]; then
@@ -1045,6 +1088,16 @@ if [ $IS_UPDATE -eq 0 ]; then
   esac
 fi
 
+# Capture active sovereign API key for machine/agent integration
+ACTIVE_API_TOKEN=""
+if [ -s "$LOCAL_KEY" ]; then
+  ACTIVE_API_TOKEN=$(cat "$LOCAL_KEY" 2>/dev/null | tr -d '[:space:]')
+elif [ -s "$HOME/.sphene/api.key" ]; then
+  ACTIVE_API_TOKEN=$(cat "$HOME/.sphene/api.key" 2>/dev/null | tr -d '[:space:]')
+elif [ -s "$VAULT_DIR/.sphene/api.key" ]; then
+  ACTIVE_API_TOKEN=$(cat "$VAULT_DIR/.sphene/api.key" 2>/dev/null | tr -d '[:space:]')
+fi
+
 # Clean up temp files
 rm -rf "$TMP_DIR"
 
@@ -1052,7 +1105,9 @@ if [ $IS_UPDATE -eq 1 ]; then
   echo -e "\n${GREEN}${BOLD}==================================================================${NC}"
   echo -e "${GREEN}${BOLD}  SPHENE SOVEREIGN SECOND BRAIN UPDATED SUCCESSFULLY!             ${NC}"
   echo -e "${GREEN}${BOLD}==================================================================${NC}"
-  echo -e "  • Web Interface:    ${CYAN}http://localhost:${PORT}${NC}"
+  echo -e "  • Local Web UI:     ${CYAN}http://${DETECTED_LAN_IP:-localhost}:${PORT}${NC}"
+  echo -e "  • Remote & Mobile:  Open Settings -> Tailscale Mesh (1-click zero-port HTTPS)"
+  echo -e "  • Pair PWA Devices: Open ${CYAN}https://local.sphene.app${NC} -> Profile -> Pair with Server"
   echo -e "  • Knowledge Vault:  ${CYAN}${VAULT_DIR}${NC} (100% preserved)"
   if [ $HAS_DOCKER -eq 1 ]; then
     echo -e "  • Container:        ${CYAN}sphene${NC} (reloaded with latest release)"
@@ -1065,6 +1120,10 @@ if [ $IS_UPDATE -eq 1 ]; then
     echo -e "  • OpenClaw Agent:   ${GREEN}UPDATED & SYNCED!${NC} (Native Sphene MCP tools active)"
   fi
   echo -e "  • Existing Logins:  ${GREEN}Preserved.${NC} Your existing credentials remain active."
+  if [ -n "$ACTIVE_API_TOKEN" ]; then
+    echo -e "  • Active API Token: ${GREEN}${ACTIVE_API_TOKEN}${NC}"
+    echo -e "  • Token Query:      ${CYAN}sphene auth token${NC}"
+  fi
   echo ""
   exit 0
 fi
@@ -1072,13 +1131,18 @@ fi
 echo -e "\n${GREEN}${BOLD}==================================================================${NC}"
 echo -e "${GREEN}${BOLD}  SPHENE SOVEREIGN SECOND BRAIN INSTALLED SUCCESSFULLY!           ${NC}"
 echo -e "${GREEN}${BOLD}==================================================================${NC}"
-echo -e "  • Web Interface:    ${CYAN}http://localhost:${PORT}${NC}"
+echo -e "  • Local Web UI:     ${CYAN}http://${DETECTED_LAN_IP:-localhost}:${PORT}${NC}"
 echo -e "  • Knowledge Vault:  ${CYAN}${VAULT_DIR}${NC}"
+echo -e ""
+echo -e "${CYAN}${BOLD}  CONNECTING PHONE, MAC & WINDOWS (ZERO-PORT TAILSCALE + PWA)     ${NC}"
+echo -e "  1. Open ${CYAN}http://${DETECTED_LAN_IP:-localhost}:${PORT}${NC} -> Settings -> Tailscale Sovereign Remote Mesh -> Enable"
+echo -e "  2. Approve the Tailscale login URL & enable HTTPS Certificates at ${CYAN}https://login.tailscale.com/admin/dns${NC}"
+echo -e "  3. Install Tailscale (${CYAN}https://tailscale.com/download${NC}) on Mac/Windows/iPhone/Android (same account)"
+echo -e "  4. Scan the Pairing QR in Sphene Settings OR open ${CYAN}https://local.sphene.app${NC} -> Pair with Server"
+echo -e "     (Runs direct 1-3ms LAN peer-to-peer on home Wi-Fi and encrypted remote everywhere else!)"
 if [ $HAS_DOCKER -eq 1 ]; then
   echo -e "  • Container:        ${CYAN}sphene${NC} (manage via 'docker ps', 'docker logs -f sphene')"
 fi
-echo -e "  • Security:         ${CYAN}Log in with the admin credentials printed above.${NC}"
-echo -e "  • Password Reset:   ${CYAN}sphene auth setup [--username <user>] [--password <pass>]${NC}"
 echo -e "  • CLI Commands:     ${CYAN}sphene search <query>, sphene read <path>, sphene write <path>${NC}"
 echo -e "  • Import Notes:     ${CYAN}sphene import <path-to-obsidian-or-md-folder>${NC}"
 if [ $SKILL_INSTALLED -eq 1 ] || [ $OBSIDIAN_REPLACED -eq 1 ]; then
@@ -1087,5 +1151,31 @@ fi
 if [ $OPENCLAW_INSTALLED -eq 1 ]; then
   echo -e "  • OpenClaw Agent:   ${GREEN}ACTIVE!${NC} Native Sphene MCP server connected."
 fi
-echo ""
+
+echo -e "\n${CYAN}${BOLD}------------------------------------------------------------------${NC}"
+echo -e "${BOLD}  SOVEREIGN SECURITY & MACHINE AUTHENTICATION (ZERO-BYPASS)       ${NC}"
+echo -e "${CYAN}${BOLD}------------------------------------------------------------------${NC}"
+echo -e "  • ${BOLD}Human Web UI:${NC}       Sign in at ${CYAN}http://localhost:${PORT}${NC} with your admin credentials above."
+echo -e "  • ${BOLD}Password Reset:${NC}     ${CYAN}sphene auth setup [--username <user>] [--password <pass>]${NC}"
+if [ -n "$ACTIVE_API_TOKEN" ]; then
+echo -e "  • ${BOLD}Active API Token:${NC}   ${GREEN}${ACTIVE_API_TOKEN}${NC}"
+fi
+echo -e "  • ${BOLD}Token Location:${NC}     ${CYAN}~/.sphene/api.key${NC} (POSIX 0600, user-private)"
+echo -e "  • ${BOLD}Token CLI Query:${NC}    ${CYAN}sphene auth token${NC}"
+echo -e ""
+echo -e "  ${BOLD}Granting Access to Other Apps & AI Agents:${NC}"
+echo -e "  • ${CYAN}Local MCP Clients:${NC}  Claude Desktop & Cursor connect via 'sphene mcp' with"
+echo -e "                         ${GREEN}ZERO configuration${NC} (auto-discovers local ~/.sphene/api.key)."
+echo -e "  • ${CYAN}Remote Hermes:${NC}      ${YELLOW}hermes config set SPHENE_URL http://<SERVER_IP>:${PORT}${NC}"
+echo -e "                         ${YELLOW}hermes config set SPHENE_API_KEY <TOKEN>${NC}"
+echo -e "  • ${CYAN}REST APIs & curl:${NC}   Pass HTTP header: ${YELLOW}-H \"Authorization: Bearer <TOKEN>\"${NC}"
+echo -e "  • ${CYAN}Mobile / Web PWA:${NC}   Open ${CYAN}https://local.sphene.app${NC} -> Settings -> Remote Server Pairing"
+echo -e ""
+echo -e "  ${BOLD}Hardware-Grade Security Invariants:${NC}"
+echo -e "  • ${YELLOW}Private/ Partition:${NC} Sealed with client-side AES-256-GCM. AI agents and API tokens"
+echo -e "                         are ${RED}strictly barred (403 Forbidden)${NC}. Only authenticated"
+echo -e "                         human admin sessions can decrypt private notes."
+echo -e "  • ${YELLOW}Human Veto:${NC}          All AI edits are staged as AST diffs for your review & approval."
+echo -e "  • ${YELLOW}Zero-Trust CORS:${NC}     Untrusted web origins (e.g. evil.com) are rejected."
+echo -e "${CYAN}${BOLD}------------------------------------------------------------------${NC}\n"
 
